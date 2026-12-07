@@ -1,0 +1,5 @@
+# Local secrets (see .env.example)
+/.env
+
+# Editor backup files
+*~
