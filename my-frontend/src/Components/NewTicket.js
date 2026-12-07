@@ -12,21 +12,21 @@ const NewTicket = () => {
     description: '',
     date: null,
   });
+  const [status, setStatus] = useState('');
   const handleSubmit = async (e) => {
     e.preventDefault();
         try {
           const response = await axios.post('http://localhost:8080/api/newticket/create', {
             name: form.name,
             description: form.description,
-            date: form.date
+            // Backend expects a plain date like 2026-12-31
+            date: form.date ? form.date.format('YYYY-MM-DD') : null
             });
-          console.log('Ticket created:', response.data);
-          // Handle success, e.g., show a success message
+          setStatus(`Ticket #${response.data.id} created.`);
+          setForm({ name: '', description: '', date: null });
         } catch (error) {
           console.error('Error creating ticket:', error);
-          // Handle error, e.g., show an error message
-        } finally {
-            console.log("Ticket created");
+          setStatus('Could not create the ticket. Please try again.');
         }
   };
   const today = dayjs(); // Get today's date
@@ -48,6 +48,7 @@ const NewTicket = () => {
     <Container maxWidth="sm">
       <Box sx={{ padding: 2, backgroundColor: '#fff', borderRadius: 2 }}>
         <h1>Create New Ticket</h1>
+        {status && <p role="status">{status}</p>}
         <form onSubmit={handleSubmit}>
           <TextField
             label="Name"

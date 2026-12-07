@@ -20,7 +20,8 @@ const Login = () => {
         email,
         password,
       });
-      console.log(response);
+      // Keep the login token; index.js attaches it to every backend request
+      localStorage.setItem('token', response.data.token);
       if (response.data.role === 'admin') {
         localStorage.setItem('role', 'admin');
         navigate('/admin-dashboard', { replace: true });
