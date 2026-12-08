@@ -1,7 +1,11 @@
 import React, { useEffect, useState } from "react";
 import { DataGrid } from '@mui/x-data-grid';
 import Paper from '@mui/material/Paper';
+import Chip from '@mui/material/Chip';
+import Stack from '@mui/material/Stack';
+import Typography from '@mui/material/Typography';
 import axios from "axios";
+import { subscribeToTickets } from "../ticketStream";
 
 
 // Matches the fields the backend returns for each ticket
@@ -12,18 +16,30 @@ const columns = [
   { field: 'date', headerName: 'Date', width: 120 },
 ];
 
-//const paginationModel = { page: 0, pageSize: 5 };
+const STATUS_CHIP = {
+  connecting: { label: 'Connecting...', color: 'default' },
+  live: { label: 'Live', color: 'success' },
+  reconnecting: { label: 'Reconnecting...', color: 'warning' },
+};
+
+/** Adds a ticket from the live stream unless it's already in the list (newest first). */
+export function addTicket(tickets, event) {
+  if (tickets.some((t) => t.id === event.ticketId)) return tickets;
+  const ticket = { id: event.ticketId, name: event.name, description: event.description, date: event.date };
+  return [ticket, ...tickets];
+}
 
 const Tickets = () => {
 
     const [tickets, setTickets] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("")
+    const [streamStatus, setStreamStatus] = useState('connecting');
 
     useEffect(() => {
     const fetchTickets = async () => {
       try {
-        const response = await axios.get("http://localhost:8080/api/get-tickets"); // Adjust API URL if needed
+        const response = await axios.get("http://localhost:8080/api/get-tickets");
         setTickets(response.data);
       } catch (err) {
         setError("Failed to fetch tickets");
@@ -34,18 +50,32 @@ const Tickets = () => {
 
     fetchTickets();
    }, []);
+
+  // After the first load, new tickets arrive live: ticket saved -> Kafka -> SSE -> here
+  useEffect(() => {
+    if (loading || error) return undefined;
+    return subscribeToTickets(
+      (event) => setTickets((current) => addTicket(current, event)),
+      setStreamStatus
+    );
+  }, [loading, error]);
+
   if (loading) return <p>Loading...</p>;
   if (error) return <p>{error}</p>;
 
   return (
-    <Paper sx={{ height: 400, width: '100%' }}>
+    <Paper sx={{ width: '100%', p: 1 }}>
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+        <Typography variant="h6">Tickets</Typography>
+        <Chip size="small" {...STATUS_CHIP[streamStatus]} />
+      </Stack>
       <DataGrid
         rows={tickets}
         columns={columns}
         initialState={{ pagination: { paginationModel: { page: 0, pageSize: 10 } } }}
         pageSizeOptions={[5, 10]}
         checkboxSelection
-        sx={{ border: 0 }}
+        sx={{ border: 0, height: 400 }}
       />
     </Paper>
   );

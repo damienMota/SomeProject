@@ -1,32 +1,39 @@
 package com.example.backend.controller;
 
+import com.example.backend.event.TicketEventPublisher;
 import com.example.backend.model.NewTicket;
 import com.example.backend.repository.NewTicketRepository;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.web.bind.annotation.*;
-
+import java.security.Principal;
 import java.util.List;
 
 @RestController
 @RequestMapping("/api/newticket")
-//@CrossOrigin(origins = "http://localhost:3000") // Allow React frontend
-public class NewTicketController {  // ✅ Renamed controller
+public class NewTicketController {
 
-    @Autowired
-    private NewTicketRepository NewTicketRepository;
+    private final NewTicketRepository newTicketRepository;
+    private final TicketEventPublisher ticketEventPublisher;
 
-    // Create Ticket
-    @PostMapping("/create")
-    public NewTicket createTicket(@RequestBody NewTicket ticket) {
-        return NewTicketRepository.save(ticket);  // ✅ Corrected method call (not static)
+    public NewTicketController(NewTicketRepository newTicketRepository, TicketEventPublisher ticketEventPublisher) {
+        this.newTicketRepository = newTicketRepository;
+        this.ticketEventPublisher = ticketEventPublisher;
     }
 
-    // Get All Tickets
+    /** Saves the ticket, then announces it on Kafka so live views can update. */
+    @PostMapping("/create")
+    public NewTicket createTicket(@RequestBody NewTicket ticket, Principal principal) {
+        NewTicket saved = newTicketRepository.save(ticket);
+        ticketEventPublisher.publishCreated(saved, principal.getName());
+        return saved;
+    }
+
     @GetMapping
     public List<NewTicket> getAllTickets() {
-        return NewTicketRepository.findAll();  // ✅ Corrected method call (not static)
+        return newTicketRepository.findAll();
     }
 }
-
-

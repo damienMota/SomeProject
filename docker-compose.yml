@@ -27,10 +27,14 @@ services:
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD:?}
       JWT_SECRET: ${JWT_SECRET:?}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       SPRING_DEVTOOLS_RESTART_ENABLED: "true"
       SPRING_DEVTOOLS_LIVERELOAD_ENABLED: "true"
     depends_on:
-      - db                             # Ensures db starts before backend
+      db:
+        condition: service_started
+      kafka:
+        condition: service_healthy     # wait until the broker accepts connections
 
   db:
     image: mysql:8.4                   # MySQL 8.4 LTS
@@ -42,6 +46,33 @@ services:
       - "3306:3306"                    # Expose port 3306 for the database
     volumes:
       - mysql8_data:/var/lib/mysql     # Persist MySQL data (8.x data format; the old 5.7 volume "mysql_data" is not compatible)
+
+  # Single-node Kafka in KRaft mode (no ZooKeeper): this one process is both the
+  # controller (cluster metadata) and the broker (stores and serves messages).
+  # Only reachable inside the compose network, as kafka:9092. No volume: Kafka only
+  # carries live notifications here; MySQL remains the source of truth for tickets.
+  kafka:
+    image: apache/kafka:4.1.1
+    container_name: kafka
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      # One broker, so internal topics can only have one copy
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 15s
 
 volumes:
   mysql8_data:                         # Define the volume for MySQL

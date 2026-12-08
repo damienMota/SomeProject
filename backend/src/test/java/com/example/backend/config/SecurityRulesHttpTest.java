@@ -1,5 +1,6 @@
 package com.example.backend.config;
 
+import com.example.backend.IntegrationTest;
 import com.example.backend.service.JwtTokenProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,13 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * which once turned a correct 403 into a 401 in the running app while MockMvc tests still
  * passed. These tests go through Tomcat, so they catch that class of bug.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "spring.datasource.url=jdbc:h2:mem:testdb;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE",
-        "spring.datasource.username=sa",
-        "spring.datasource.password=",
-        "spring.datasource.driver-class-name=org.h2.Driver",
-        "jwt.secret=test-only-jwt-secret-not-used-anywhere-real-0123456789"
-})
+@IntegrationTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class SecurityRulesHttpTest {
 
     @Autowired
