@@ -15,7 +15,7 @@ Users log in, then create tickets (name, description, due date). Admins see them
 | Database | MySQL 8.4 (H2 in-memory for tests) |
 | Messaging | Apache Kafka 4.1 (KRaft mode, no ZooKeeper), Spring for Apache Kafka, Server-Sent Events |
 | Build | Gradle 8 (backend), npm / Create React App (frontend) |
-| Infrastructure | Docker, Docker Compose |
+| Infrastructure | Docker, Docker Compose (development), Kubernetes with Kustomize, nginx |
 | CI | GitHub Actions |
 | Testing | JUnit 5, Mockito, Spring Boot Test / MockMvc, Jest, React Testing Library |
 
@@ -118,6 +118,65 @@ docker compose down      # stop; data is kept in the mysql8_data volume
 docker compose down -v   # stop AND delete all database data
 ```
 
+## Running on Kubernetes
+
+The `k8s/` folder deploys the same app to Kubernetes using production images. Docker compose remains the setup for day-to-day development, with live reload.
+
+```mermaid
+flowchart LR
+    Browser["Browser"] -- "localhost:8088" --> FE["frontend Service<br/>(LoadBalancer)"]
+    FE --> F1["nginx pod x2<br/>React build + /api proxy"]
+    F1 -- "/api/*" --> BE["backend Service"]
+    BE --> B1["backend pod x2<br/>Spring Boot"]
+    B1 --> DB[("mysql-0<br/>StatefulSet + volume")]
+    B1 <--> K[["kafka-0<br/>StatefulSet"]]
+```
+
+| Object | What it runs | Notes |
+|---|---|---|
+| `frontend` Deployment (2 pods) | nginx serving the React build | Proxies `/api` to the backend, so the browser uses one origin. Exposed on http://localhost:8088 |
+| `backend` Deployment (2 pods) | Spring Boot API | Health probes on `/actuator/health/*`. Rolling updates keep 2 pods ready at all times |
+| `mysql` StatefulSet | MySQL 8.4 | 1 Gi persistent volume, so data survives restarts and redeploys |
+| `kafka` StatefulSet | Kafka 4.1 in KRaft mode | No volume: the outbox table is the source of truth for events |
+| `ticketing-secrets` Secret | DB password, JWT key | Created from your `.env`, never committed |
+
+**Prerequisites:** Docker Desktop with Kubernetes enabled (Settings → Kubernetes → Create cluster → **Kubeadm**). Kubeadm uses Docker's own image store, so locally built images work without a registry.
+
+```bash
+# 1. Build the production images
+docker build -f backend/Dockerfile.prod -t ticketing-backend:1.0 backend
+docker build -f my-frontend/Dockerfile.prod -t ticketing-frontend:1.0 my-frontend
+
+# 2. Create the namespace and the secret from your .env
+kubectl apply -f k8s/namespace.yaml
+kubectl -n ticketing create secret generic ticketing-secrets --from-env-file=.env
+
+# 3. Deploy everything and wait for it
+kubectl apply -k k8s/
+kubectl -n ticketing get pods --watch
+```
+
+The cluster gets its own empty database, so create a user as in [step 3](#3-create-a-user), but open the MySQL prompt with `kubectl -n ticketing exec -it mysql-0 -- mysql -uroot -p my_project_db`. Then open http://localhost:8088.
+
+Useful commands:
+
+```bash
+kubectl -n ticketing logs -l app=backend -f            # both backend pods' logs
+kubectl -n ticketing scale deployment/backend --replicas=3
+kubectl -n ticketing rollout restart deployment/backend   # rolling restart, no downtime
+kubectl delete namespace ticketing                     # remove everything, including the database volume
+```
+
+**What running two backend pods shows**
+
+- **Broadcast:** each pod has its own Kafka consumer group, so both receive every ticket event and push it to the browsers connected to them.
+- **No double sends:** both pods run the outbox relay, but `SKIP LOCKED` means each event is claimed and sent by exactly one of them.
+- **Losing a pod:** when a pod shuts down, it closes its SSE streams at once, so browsers reconnect through the Service to a healthy pod. After a reconnect, the Tickets page reloads the list, so nothing created during the switch is missed. Tested by deleting the pod a browser was connected to while creating tickets.
+
+**Hardening in the manifests:** containers run as non-root users with numeric UIDs, all Linux capabilities are dropped, privilege escalation is blocked, root filesystems are read-only (only `/tmp` is writable), and seccomp uses the runtime default profile. Every container has CPU and memory requests and memory limits.
+
+**Things a real cluster would add:** an Ingress controller with TLS instead of a LoadBalancer on a high port; images pushed to a registry with immutable tags; a managed or replicated database and a multi-broker Kafka; secrets from a vault (e.g. External Secrets) instead of `kubectl create secret`; NetworkPolicies; and a Helm chart or overlays per environment.
+
 ## API
 
 | Method | Path | Who can call it | Description |
@@ -162,8 +221,10 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/get-tickets
 │   └── src/
 │       ├── Components/          Login, dashboards, ticket list, new ticket form
 │       ├── ticketStream.js      SSE stream reader with reconnect
+│       ├── api.js               API address (localhost:8080 in dev, same origin in production)
 │       └── index.js             axios interceptor that attaches the JWT
-├── docker-compose.yml           frontend + backend + MySQL + Kafka
+├── k8s/                         Kubernetes manifests (kubectl apply -k k8s/)
+├── docker-compose.yml           frontend + backend + MySQL + Kafka (development)
 ├── .env.example                 Template for local secrets
 └── .github/workflows/ci.yml     CI pipeline
 ```
@@ -183,6 +244,7 @@ docker exec -e CI=true frontend npm test -- --watchAll=false         # frontend:
 
 - **backend**: JDK 17, `./gradlew build` (compile, unit tests, package). Uploads the test report if a test fails.
 - **frontend**: Node 20, `npm ci`, tests, then a production build.
+- **images-and-manifests**: builds both production images (`Dockerfile.prod`) and validates the Kubernetes manifests against the API schema with kubeconform.
 
 ## Security notes
 
@@ -191,7 +253,8 @@ docker exec -e CI=true frontend npm test -- --watchAll=false         # frontend:
 - Tokens expire after 1 hour. Change this with `jwt.expiration-ms`, e.g. set `JWT_EXPIRATION_MS` in the backend environment.
 - Access is role-based and enforced on the server. The frontend route guards only improve the user experience.
 - Secrets come from environment variables via a git-ignored `.env`, never from source code.
-- CORS allows only the frontend origin, `http://localhost:3000`.
+- CORS allows only the frontend origin, `http://localhost:3000`. On Kubernetes, nginx serves the app and the API from one origin, and calls from any other origin are still rejected.
+- Only the health endpoint of Spring Boot Actuator is exposed; other actuator endpoints return 404.
 
 ## Roadmap
 
@@ -207,4 +270,6 @@ Known limitations and planned improvements:
 - [ ] Database migrations with Flyway instead of Hibernate `ddl-auto=update`.
 - [x] Real-time ticket updates: Kafka events pushed to the browser over Server-Sent Events.
 - [x] Transactional outbox, so no ticket event is lost when Kafka is unavailable.
+- [x] Kubernetes deployment with health probes, rolling updates and hardened containers.
+- [ ] Helm chart, Ingress with TLS, and a container registry for a real cluster.
 - [ ] TypeScript on the frontend.

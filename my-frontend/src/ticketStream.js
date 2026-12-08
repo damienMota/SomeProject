@@ -6,8 +6,9 @@
 // the SSE text format ourselves.
 
 import { getToken, clearSession } from './auth';
+import { API_BASE } from './api';
 
-export const STREAM_URL = 'http://localhost:8080/api/tickets/stream';
+export const STREAM_URL = `${API_BASE}/api/tickets/stream`;
 
 /**
  * Incremental parser for the SSE wire format. Feed it text chunks as they arrive (a chunk

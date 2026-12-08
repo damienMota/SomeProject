@@ -3,6 +3,8 @@ package com.example.backend.sse;
 import com.example.backend.event.TicketCreatedEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.event.ContextClosedEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -67,6 +69,21 @@ public class TicketStreamService {
         for (SseEmitter emitter : emitters) {
             send(emitter, SseEmitter.event().comment("keep-alive"));
         }
+    }
+
+    /**
+     * When this instance starts shutting down (e.g. Kubernetes replacing the pod), close every
+     * stream right away. Otherwise graceful shutdown would wait for these never-ending requests,
+     * leaving browsers attached to an instance that no longer receives events. Closed streams
+     * make browsers reconnect at once, and the Service routes them to a healthy instance.
+     */
+    @EventListener(ContextClosedEvent.class)
+    public void closeAllStreams() {
+        log.info("Shutting down: closing {} live stream(s) so clients reconnect elsewhere", emitters.size());
+        for (SseEmitter emitter : emitters) {
+            emitter.complete();
+        }
+        emitters.clear();
     }
 
     int clientCount() {

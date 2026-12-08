@@ -5,6 +5,7 @@ import Chip from '@mui/material/Chip';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import axios from "axios";
+import { API_BASE } from "../api";
 import { subscribeToTickets } from "../ticketStream";
 
 
@@ -39,7 +40,7 @@ const Tickets = () => {
     useEffect(() => {
     const fetchTickets = async () => {
       try {
-        const response = await axios.get("http://localhost:8080/api/get-tickets");
+        const response = await axios.get(`${API_BASE}/api/get-tickets`);
         setTickets(response.data);
       } catch (err) {
         setError("Failed to fetch tickets");
@@ -54,9 +55,21 @@ const Tickets = () => {
   // After the first load, new tickets arrive live: ticket saved -> Kafka -> SSE -> here
   useEffect(() => {
     if (loading || error) return undefined;
+    let connectedBefore = false;
     return subscribeToTickets(
       (event) => setTickets((current) => addTicket(current, event)),
-      setStreamStatus
+      (status) => {
+        setStreamStatus(status);
+        if (status !== 'live') return;
+        // A reconnect (e.g. the backend pod was replaced) may have missed events while
+        // the stream was down, so reload the list to fill the gap.
+        if (connectedBefore) {
+          axios.get(`${API_BASE}/api/get-tickets`)
+            .then((response) => setTickets(response.data))
+            .catch(() => { /* keep the current list; the next reconnect retries */ });
+        }
+        connectedBefore = true;
+      }
     );
   }, [loading, error]);
 

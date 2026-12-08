@@ -96,6 +96,18 @@ class SecurityRulesTest {
     }
 
     @Test
+    void healthProbes_needNoToken() throws Exception {
+        mockMvc.perform(get("/actuator/health/liveness")).andExpect(status().isOk());
+        mockMvc.perform(get("/actuator/health/readiness")).andExpect(status().isOk());
+    }
+
+    @Test
+    void otherActuatorEndpoints_areNotExposed() throws Exception {
+        mockMvc.perform(get("/actuator/env").header("Authorization", bearer("admin")))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void liveStream_withoutToken_is401() throws Exception {
         mockMvc.perform(get("/api/tickets/stream"))
                 .andExpect(status().isUnauthorized());

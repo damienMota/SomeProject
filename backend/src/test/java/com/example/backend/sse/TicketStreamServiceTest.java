@@ -6,6 +6,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class TicketStreamServiceTest {
 
@@ -40,6 +41,19 @@ class TicketStreamServiceTest {
         service.broadcast(EVENT);
 
         assertEquals(1, service.clientCount());
+    }
+
+    @Test
+    void onShutdown_closesEveryStream() {
+        SseEmitter first = service.subscribe();
+        SseEmitter second = service.subscribe();
+
+        service.closeAllStreams();
+
+        assertEquals(0, service.clientCount());
+        // Completed emitters refuse further sends
+        assertThrows(IllegalStateException.class, () -> first.send("x"));
+        assertThrows(IllegalStateException.class, () -> second.send("x"));
     }
 
     @Test

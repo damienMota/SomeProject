@@ -27,6 +27,7 @@ dependencies {
 
 	// Spring Web - for REST API and web endpoints
 	implementation("org.springframework.boot:spring-boot-starter-web")
+	implementation("org.springframework.boot:spring-boot-starter-actuator") // /actuator/health for Kubernetes probes
 
 	// Spring Security - for authentication and authorization
 	implementation("org.springframework.boot:spring-boot-starter-security")

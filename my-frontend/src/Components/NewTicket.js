@@ -5,6 +5,7 @@ import { DatePicker } from '@mui/x-date-pickers/DatePicker';
 import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
 import dayjs from 'dayjs';
 import axios from 'axios';
+import { API_BASE } from '../api';
 
 const NewTicket = () => {
   const [form, setForm] = useState({
@@ -16,7 +17,7 @@ const NewTicket = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
         try {
-          const response = await axios.post('http://localhost:8080/api/newticket/create', {
+          const response = await axios.post(`${API_BASE}/api/newticket/create`, {
             name: form.name,
             description: form.description,
             // Backend expects a plain date like 2026-12-31
