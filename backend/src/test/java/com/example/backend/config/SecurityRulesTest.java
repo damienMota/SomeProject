@@ -4,12 +4,14 @@ import com.example.backend.service.JwtTokenProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
+import com.example.backend.IntegrationTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -20,13 +22,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *   valid token, wrong role      -> 403
  *   valid token, right role      -> 200
  */
-@SpringBootTest(properties = {
-        "spring.datasource.url=jdbc:h2:mem:testdb;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE",
-        "spring.datasource.username=sa",
-        "spring.datasource.password=",
-        "spring.datasource.driver-class-name=org.h2.Driver",
-        "jwt.secret=test-only-jwt-secret-not-used-anywhere-real-0123456789"
-})
+@IntegrationTest
 @AutoConfigureMockMvc
 class SecurityRulesTest {
 
@@ -97,5 +93,25 @@ class SecurityRulesTest {
     void garbageToken_is401() throws Exception {
         mockMvc.perform(get("/api/get-tickets").header("Authorization", "Bearer not.a.real.token"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void liveStream_withoutToken_is401() throws Exception {
+        mockMvc.perform(get("/api/tickets/stream"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void liveStream_asUser_is403() throws Exception {
+        mockMvc.perform(get("/api/tickets/stream").header("Authorization", bearer("user")))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void liveStream_asAdmin_opensEventStream() throws Exception {
+        mockMvc.perform(get("/api/tickets/stream").header("Authorization", bearer("admin")))
+                .andExpect(status().isOk())
+                .andExpect(request().asyncStarted())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM));
     }
 }

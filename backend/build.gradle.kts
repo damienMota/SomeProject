@@ -54,12 +54,16 @@ dependencies {
 	// MySQL connector for database connection
 	runtimeOnly("mysql:mysql-connector-java:8.0.33")
 
+	// Kafka - publish and consume ticket events (version managed by Spring Boot)
+	implementation("org.springframework.kafka:spring-kafka")
+
 	// H2 Database - for testing
 	testImplementation("com.h2database:h2")
 
 	// Testing - for unit and integration tests
 	testImplementation("org.springframework.boot:spring-boot-starter-test") // includes JUnit, Mockito, etc.
 	testImplementation("org.springframework.security:spring-security-test")
+	testImplementation("org.springframework.kafka:spring-kafka-test") // in-memory Kafka broker for tests
 
 	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }

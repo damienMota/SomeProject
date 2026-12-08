@@ -1,8 +1,8 @@
 # Ticketing App
 
-A full-stack ticket management application: a **Spring Boot** REST API secured with **JWT**, a **React** frontend, and a **MySQL** database, all run with **Docker Compose**.
+A full-stack ticket management application: a **Spring Boot** REST API secured with **JWT**, a **React** frontend, a **MySQL** database and **Apache Kafka** for events, all run with **Docker Compose**.
 
-Users log in, then create tickets (name, description, due date) and view them in a sortable, paginated table.
+Users log in, then create tickets (name, description, due date). Admins see them in a sortable, paginated table that updates live: each new ticket is published to Kafka and pushed to open browsers over **Server-Sent Events**.
 
 [![CI](https://github.com/damienMota/SomeProject/actions/workflows/ci.yml/badge.svg)](https://github.com/damienMota/SomeProject/actions/workflows/ci.yml)
 
@@ -13,6 +13,7 @@ Users log in, then create tickets (name, description, due date) and view them in
 | Frontend | React 18, React Router 7, Material UI 6 (Data Grid, Date Pickers), axios |
 | Backend | Java 17, Spring Boot 3.3, Spring Security, Spring Data JPA / Hibernate, JJWT |
 | Database | MySQL 8.4 (H2 in-memory for tests) |
+| Messaging | Apache Kafka 4.1 (KRaft mode, no ZooKeeper), Spring for Apache Kafka, Server-Sent Events |
 | Build | Gradle 8 (backend), npm / Create React App (frontend) |
 | Infrastructure | Docker, Docker Compose |
 | CI | GitHub Actions |
@@ -24,6 +25,9 @@ Users log in, then create tickets (name, description, due date) and view them in
 flowchart LR
     Browser["Browser<br/>React app :3000"] -- "REST + JSON<br/>Authorization: Bearer &lt;JWT&gt;" --> API["Spring Boot API :8080"]
     API -- "JPA / Hibernate" --> DB[("MySQL 8.4 :3306")]
+    API -- "publish TicketCreatedEvent" --> Kafka[["Kafka topic<br/>tickets.created"]]
+    Kafka -- "@KafkaListener" --> API
+    API -. "Server-Sent Events<br/>GET /api/tickets/stream" .-> Browser
 ```
 
 **How login works**
@@ -33,6 +37,17 @@ flowchart LR
 3. The frontend stores the token and an axios interceptor sends it as `Authorization: Bearer <token>` on every request.
 4. `JwtAuthenticationFilter` validates the signature and expiry on each request and turns the role into a Spring authority (`ROLE_ADMIN`, `ROLE_USER`). `SecurityConfig` then decides access per endpoint.
 5. In the browser, `ProtectedRoute` reads the role and expiry from the token to hide pages the user can't use. If the API ever answers 401, for example because the token expired, the app clears the session and returns to the login page.
+
+**How live updates work**
+
+1. `NewTicketController` saves the ticket to MySQL, then `TicketEventPublisher` sends a `TicketCreatedEvent` (JSON, keyed by ticket id) to the Kafka topic `tickets.created`.
+2. `TicketEventListener` consumes the topic. Each backend instance uses its own consumer group, so every instance receives every event and can push it to the browsers connected to it.
+3. `TicketStreamService` writes the event to every open `SseEmitter`, the long-lived HTTP responses behind `GET /api/tickets/stream`. A comment line every 25 seconds keeps idle connections open, and disconnected browsers are dropped.
+4. The Tickets page (`ticketStream.js`) reads the stream with `fetch` rather than the browser's `EventSource`, because `EventSource` can't send the `Authorization` header and a token in the URL would leak into logs. It shows a Live / Reconnecting status and reconnects with backoff if the connection drops.
+
+Why Kafka in between, instead of pushing to browsers straight from the controller? It decouples saving a ticket from notifying anyone, it works with several backend instances, and other consumers (notifications, an audit log, analytics) can subscribe to the same topic later without changing the ticket code.
+
+Kafka failures never block ticket creation: the ticket is saved first and a failed publish is only logged. The trade-off is that an event can be lost if Kafka is down; the ticket is still in the database and appears on the next page load. The **transactional outbox** pattern (write the event to a table in the same transaction, then relay it to Kafka) would close that gap; see the roadmap.
 
 ## Getting started
 
@@ -64,6 +79,7 @@ The first build downloads dependencies and takes a few minutes. Then:
 | Frontend | http://localhost:3000 |
 | Backend API | http://localhost:8080 |
 | MySQL | `localhost:3306`, database `my_project_db` |
+| Kafka | `kafka:9092`, inside the Docker network only |
 
 Follow the backend logs with `docker compose logs -f backend`. It's ready when it prints `Started BackendApplication`.
 
@@ -104,6 +120,7 @@ docker compose down -v   # stop AND delete all database data
 | `POST` | `/api/newticket/create` | `admin`, `user` | Body `{"name", "description", "date": "YYYY-MM-DD"}`. Returns the created ticket |
 | `GET` | `/api/get-tickets` | `admin` | List all tickets |
 | `GET` | `/api/newticket` | `admin` | List all tickets |
+| `GET` | `/api/tickets/stream` | `admin` | Server-Sent Events stream: a `connected` event, then a `ticket-created` event for each new ticket |
 
 Responses for protected endpoints:
 
@@ -127,16 +144,19 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/get-tickets
 ├── backend/                     Spring Boot API
 │   └── src/main/java/com/example/backend/
 │       ├── config/              Security (filter chain, CORS) and web config
-│       ├── controller/          REST endpoints: auth, tickets
+│       ├── controller/          REST endpoints: auth, tickets, live stream
 │       ├── dto/                 Request objects
+│       ├── event/               Kafka event, publisher and listener
 │       ├── model/               JPA entities: User, Ticket
 │       ├── repository/          Spring Data JPA repositories
-│       └── service/             JWT creation/validation, user lookup
+│       ├── service/             JWT creation/validation, user lookup
+│       └── sse/                 Connected SSE clients and broadcasting
 ├── my-frontend/                 React app
 │   └── src/
 │       ├── Components/          Login, dashboards, ticket list, new ticket form
+│       ├── ticketStream.js      SSE stream reader with reconnect
 │       └── index.js             axios interceptor that attaches the JWT
-├── docker-compose.yml           frontend + backend + MySQL
+├── docker-compose.yml           frontend + backend + MySQL + Kafka
 ├── .env.example                 Template for local secrets
 └── .github/workflows/ci.yml     CI pipeline
 ```
@@ -146,7 +166,7 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/get-tickets
 Tests run in CI on every push and pull request to `master`. To run them locally inside the running containers:
 
 ```bash
-docker exec -w /app backend ./gradlew test                           # backend: JUnit + MockMvc, H2 database
+docker exec -w /app backend ./gradlew test                           # backend: JUnit + MockMvc, H2 + embedded Kafka
 docker exec -e CI=true frontend npm test -- --watchAll=false         # frontend: Jest + React Testing Library
 ```
 
@@ -178,5 +198,6 @@ Known limitations and planned improvements:
 - [ ] Sign-up flow and automatic seeding of a first admin user.
 - [ ] Merge the duplicate `Ticket`/`NewTicket` and `User`/`Admin` entities, which map the same tables.
 - [ ] Database migrations with Flyway instead of Hibernate `ddl-auto=update`.
-- [ ] Real-time ticket updates (Server-Sent Events or a message broker).
+- [x] Real-time ticket updates: Kafka events pushed to the browser over Server-Sent Events.
+- [ ] Transactional outbox, so no ticket event is lost when Kafka is unavailable.
 - [ ] TypeScript on the frontend.

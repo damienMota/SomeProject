@@ -2,6 +2,7 @@ package com.example.backend.config;
 
 import com.example.backend.service.CustomUserDetailsService;
 import com.example.backend.service.JwtAuthenticationFilter;
+import jakarta.servlet.DispatcherType;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -53,6 +54,7 @@ public class SecurityConfig {
      *   POST /api/auth/login        everyone
      *   POST /api/newticket/create  any logged-in user (ADMIN or USER)
      *   GET  ticket lists           ADMIN only
+     *   GET  /api/tickets/stream    ADMIN only (live updates via Server-Sent Events)
      *   anything else               must be logged in
      *
      * No token, or an expired/invalid one, gets 401 Unauthorized (the frontend then sends the
@@ -74,8 +76,11 @@ public class SecurityConfig {
                         // Spring Boot renders 401/403 bodies via an internal forward to /error. That
                         // forward skips the JWT filter, so if /error required login a 403 would turn into 401.
                         .requestMatchers("/error").permitAll()
+                        // Streaming responses (SSE) finish on an internal ASYNC dispatch that also skips the
+                        // JWT filter. The original request was already authorized, so let that dispatch through.
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/newticket/create").hasAnyRole("ADMIN", "USER")
-                        .requestMatchers(HttpMethod.GET, "/api/get-tickets", "/api/newticket").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/get-tickets", "/api/newticket", "/api/tickets/stream").hasRole("ADMIN")
                         .anyRequest().authenticated()
                 )
                 .exceptionHandling(ex -> ex
