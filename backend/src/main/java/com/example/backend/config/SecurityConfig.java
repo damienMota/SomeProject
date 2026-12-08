@@ -52,6 +52,7 @@ public class SecurityConfig {
     /**
      * Who may call what:
      *   POST /api/auth/login        everyone
+     *   GET  /actuator/health/**    everyone (Kubernetes health probes)
      *   POST /api/newticket/create  any logged-in user (ADMIN or USER)
      *   GET  ticket lists           ADMIN only
      *   GET  /api/tickets/stream    ADMIN only (live updates via Server-Sent Events)
@@ -76,6 +77,8 @@ public class SecurityConfig {
                         // Spring Boot renders 401/403 bodies via an internal forward to /error. That
                         // forward skips the JWT filter, so if /error required login a 403 would turn into 401.
                         .requestMatchers("/error").permitAll()
+                        // Kubernetes liveness/readiness probes call these without a token
+                        .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll()
                         // Streaming responses (SSE) finish on an internal ASYNC dispatch that also skips the
                         // JWT filter. The original request was already authorized, so let that dispatch through.
                         .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()

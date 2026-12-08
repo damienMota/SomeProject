@@ -1,0 +1,30 @@
+# Production image for the backend (used by Kubernetes; docker compose uses the dev Dockerfile).
+#
+# Stage 1 builds the jar with the full JDK and Gradle. Stage 2 ships only a JRE and the
+# jar: a smaller image with fewer packages, so less to patch and a smaller attack surface.
+
+FROM eclipse-temurin:17-jdk AS build
+WORKDIR /app
+
+# Dependencies first, so this layer is cached until the build files change
+COPY gradlew settings.gradle.kts build.gradle.kts ./
+COPY gradle gradle
+RUN chmod +x gradlew && ./gradlew --no-daemon -q dependencies > /dev/null
+
+COPY src src
+# Tests run in CI; this stage only packages the app
+RUN ./gradlew --no-daemon -q bootJar -x test
+
+
+FROM eclipse-temurin:17-jre
+WORKDIR /app
+
+# Run as an unprivileged user, never root
+# A fixed numeric UID lets Kubernetes verify runAsNonRoot (it cannot check a user name)
+RUN groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --no-create-home app
+COPY --from=build /app/build/libs/*.jar app.jar
+USER 10001:10001
+
+EXPOSE 8080
+# Size the heap from the container's memory limit rather than the host's
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "app.jar"]

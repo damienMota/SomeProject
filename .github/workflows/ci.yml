@@ -63,3 +63,24 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  # The production images and Kubernetes manifests aren't used by the jobs above, so check
+  # here that both images still build and that the manifests are valid.
+  images-and-manifests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Build backend production image
+        run: docker build -f backend/Dockerfile.prod -t ticketing-backend:ci backend
+
+      - name: Build frontend production image
+        run: docker build -f my-frontend/Dockerfile.prod -t ticketing-frontend:ci my-frontend
+
+      # Renders the kustomization and validates every object against the Kubernetes API
+      # schema, without needing a cluster
+      - name: Validate Kubernetes manifests
+        run: |
+          kubectl kustomize k8s > rendered.yaml
+          docker run --rm -v "$PWD/rendered.yaml:/rendered.yaml:ro" ghcr.io/yannh/kubeconform:v0.6.7 -strict -summary /rendered.yaml

@@ -1,0 +1,25 @@
+# Deploy everything with:  kubectl apply -k k8s/
+# (Create the secret first; see README "Running on Kubernetes".)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: ticketing
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: ticketing
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  - mysql.yaml
+  - kafka.yaml
+  - backend.yaml
+  - frontend.yaml
+
+# Locally built images; change the tags here to roll out a new version
+images:
+  - name: ticketing-backend
+    newTag: "1.0"
+  - name: ticketing-frontend
+    newTag: "1.0"
