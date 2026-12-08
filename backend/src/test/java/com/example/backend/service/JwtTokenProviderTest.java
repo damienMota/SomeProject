@@ -26,7 +26,7 @@ class JwtTokenProviderTest {
 
     @Test
     void testGenerateToken_shouldReturnValidToken() {
-        String token = jwtTokenProvider.generateToken("testuser");
+        String token = jwtTokenProvider.generateToken("testuser", "user");
         assertNotNull(token);
         assertFalse(token.isEmpty());
     }
@@ -34,7 +34,7 @@ class JwtTokenProviderTest {
     @Test
     void testGetUsernameFromToken_shouldExtractCorrectUsername() {
         String username = "testuser";
-        String token = jwtTokenProvider.generateToken(username);
+        String token = jwtTokenProvider.generateToken(username, "admin");
 
         String extractedUsername = jwtTokenProvider.getUsernameFromToken(token);
         assertEquals(username, extractedUsername);
@@ -42,7 +42,7 @@ class JwtTokenProviderTest {
 
     @Test
     void testValidateToken_shouldReturnTrueForValidToken() {
-        String token = jwtTokenProvider.generateToken("validuser");
+        String token = jwtTokenProvider.generateToken("validuser", "user");
         assertTrue(jwtTokenProvider.validateToken(token));
     }
 
@@ -55,12 +55,38 @@ class JwtTokenProviderTest {
     @Test
     void testGetAuthentication() {
         String username = "testuser";
-        String token = jwtTokenProvider.generateToken(username);
+        String token = jwtTokenProvider.generateToken(username, "admin");
 
         Authentication authentication = jwtTokenProvider.getAuthentication(token);
         assertNotNull(authentication);
         assertTrue(authentication instanceof UsernamePasswordAuthenticationToken);
         assertEquals(username, authentication.getName());
+    }
+
+    @Test
+    void roleClaim_becomesSpringAuthority() {
+        String token = jwtTokenProvider.generateToken("boss@example.com", "admin");
+
+        Authentication authentication = jwtTokenProvider.getAuthentication(token);
+        assertEquals(1, authentication.getAuthorities().size());
+        assertEquals("ROLE_ADMIN", authentication.getAuthorities().iterator().next().getAuthority());
+    }
+
+    @Test
+    void expiredToken_isRejected() {
+        jwtTokenProvider.setExpirationMs(-1_000); // already expired when issued
+        String token = jwtTokenProvider.generateToken("late@example.com", "user");
+
+        assertFalse(jwtTokenProvider.validateToken(token));
+    }
+
+    @Test
+    void tokenSignedWithDifferentKey_isRejected() {
+        JwtTokenProvider attacker = new JwtTokenProvider();
+        attacker.setSecretKey(Keys.hmacShaKeyFor("a-completely-different-secret-key-0123456789".getBytes()));
+        String forged = attacker.generateToken("admin@example.com", "admin");
+
+        assertFalse(jwtTokenProvider.validateToken(forged));
     }
 }
 

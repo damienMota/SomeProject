@@ -29,9 +29,10 @@ flowchart LR
 **How login works**
 
 1. The React login form posts the email and password to `POST /api/auth/login`.
-2. Spring Security checks them against the BCrypt hash in the `users` table and returns a signed JWT plus the user's role.
+2. Spring Security checks them against the BCrypt hash in the `users` table and returns a signed JWT. The token holds the user's email, role and an expiry time (1 hour by default).
 3. The frontend stores the token and an axios interceptor sends it as `Authorization: Bearer <token>` on every request.
-4. `JwtAuthenticationFilter` validates the token on each request before Spring Security authorizes it. Everything except `/api/auth/**` requires a valid token.
+4. `JwtAuthenticationFilter` validates the signature and expiry on each request and turns the role into a Spring authority (`ROLE_ADMIN`, `ROLE_USER`). `SecurityConfig` then decides access per endpoint.
+5. In the browser, `ProtectedRoute` reads the role and expiry from the token to hide pages the user can't use. If the API ever answers 401, for example because the token expired, the app clears the session and returns to the login page.
 
 ## Getting started
 
@@ -97,12 +98,17 @@ docker compose down -v   # stop AND delete all database data
 
 ## API
 
-| Method | Path | Auth | Description |
+| Method | Path | Who can call it | Description |
 |---|---|---|---|
-| `POST` | `/api/auth/login` | Public | Body `{"email", "password"}`. Returns `{"token", "role", "message"}` |
-| `GET` | `/api/get-tickets` | JWT | List all tickets |
-| `POST` | `/api/newticket/create` | JWT | Body `{"name", "description", "date": "YYYY-MM-DD"}`. Returns the created ticket |
-| `GET` | `/api/newticket` | JWT | List all tickets |
+| `POST` | `/api/auth/login` | Everyone | Body `{"email", "password"}`. Returns `{"token", "role", "expiresIn", "message"}` |
+| `POST` | `/api/newticket/create` | `admin`, `user` | Body `{"name", "description", "date": "YYYY-MM-DD"}`. Returns the created ticket |
+| `GET` | `/api/get-tickets` | `admin` | List all tickets |
+| `GET` | `/api/newticket` | `admin` | List all tickets |
+
+Responses for protected endpoints:
+
+- **401 Unauthorized**: no token, or the token is invalid or expired. Log in again.
+- **403 Forbidden**: the token is valid but the role isn't allowed.
 
 Example:
 
@@ -155,6 +161,8 @@ docker exec -e CI=true frontend npm test -- --watchAll=false         # frontend:
 
 - Passwords are hashed with BCrypt and never stored in plain text.
 - The API is stateless: every request is authorized by its JWT, with no server-side session.
+- Tokens expire after 1 hour. Change this with `jwt.expiration-ms`, e.g. set `JWT_EXPIRATION_MS` in the backend environment.
+- Access is role-based and enforced on the server. The frontend route guards only improve the user experience.
 - Secrets come from environment variables via a git-ignored `.env`, never from source code.
 - CORS allows only the frontend origin, `http://localhost:3000`.
 
@@ -162,9 +170,11 @@ docker exec -e CI=true frontend npm test -- --watchAll=false         # frontend:
 
 Known limitations and planned improvements:
 
-- [ ] Token expiry and refresh. Tokens currently never expire.
-- [ ] Route guards in the frontend, so the dashboard pages require a login.
-- [ ] Role-based authorization on the API (admin vs user).
+- [x] Token expiry (1 hour), with automatic logout when a token expires.
+- [x] Route guards in the frontend, so pages require a login and the right role.
+- [x] Role-based authorization on the API (admin vs user).
+- [ ] Refresh tokens, so active users aren't logged out after an hour.
+- [ ] Ticket ownership, so users can see their own tickets.
 - [ ] Sign-up flow and automatic seeding of a first admin user.
 - [ ] Merge the duplicate `Ticket`/`NewTicket` and `User`/`Admin` entities, which map the same tables.
 - [ ] Database migrations with Flyway instead of Hibernate `ddl-auto=update`.

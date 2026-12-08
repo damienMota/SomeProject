@@ -52,8 +52,8 @@ public class AuthController {
             // Set the authentication context for the current request
             SecurityContextHolder.getContext().setAuthentication(authentication);
 
-            // Generate JWT Token
-            String token = jwtTokenProvider.generateToken(authentication.getName());
+            // Generate a JWT carrying the user's role; it expires after jwt.expiration-ms
+            String token = jwtTokenProvider.generateToken(authentication.getName(), user.getRole());
 
             // Log success
             logger.info("✅ Login successful for: {}", loginRequest.getEmail());
@@ -62,6 +62,7 @@ public class AuthController {
             response.put("message", "Login successful");
             response.put("token", token);
             response.put("role", user.getRole());
+            response.put("expiresIn", String.valueOf(jwtTokenProvider.getExpirationMs() / 1000)); // seconds
 
             return ResponseEntity.ok(response);
 

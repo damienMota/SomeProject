@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { Container, Grid, Typography, TextField, Button } from '@mui/material';
+import { saveSession, homePathFor } from '../auth';
 
 const Login = () => {
   const [email, setEmail] = useState('');
@@ -21,14 +22,9 @@ const Login = () => {
         password,
       });
       // Keep the login token; index.js attaches it to every backend request
-      localStorage.setItem('token', response.data.token);
-      if (response.data.role === 'admin') {
-        localStorage.setItem('role', 'admin');
-        navigate('/admin-dashboard', { replace: true });
-      } else if (response.data.role === 'user') {
-        localStorage.setItem('role', 'user');
-        navigate('/client-dashboard', { replace: true });
-      }
+      const { token, role } = response.data;
+      saveSession(token, role);
+      navigate(homePathFor(role), { replace: true });
     } catch (err) {
       setError('Login failed. Please check your email and password.');
       console.error(err);

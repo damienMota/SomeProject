@@ -70,7 +70,8 @@ class AuthControllerTest {
         SecurityContextHolder.getContext().setAuthentication(mockAuth);
 
         // Mocking JWT Token generation
-        Mockito.when(jwtTokenProvider.generateToken(email)).thenReturn(token);
+        Mockito.when(jwtTokenProvider.generateToken(email, "USER")).thenReturn(token);
+        Mockito.when(jwtTokenProvider.getExpirationMs()).thenReturn(3_600_000L);
 
         // Preparing the login request payload
         LoginRequest loginRequest = new LoginRequest();
