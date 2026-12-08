@@ -24,8 +24,8 @@ Users log in, then create tickets (name, description, due date). Admins see them
 ```mermaid
 flowchart LR
     Browser["Browser<br/>React app :3000"] -- "REST + JSON<br/>Authorization: Bearer &lt;JWT&gt;" --> API["Spring Boot API :8080"]
-    API -- "JPA / Hibernate" --> DB[("MySQL 8.4 :3306")]
-    API -- "publish TicketCreatedEvent" --> Kafka[["Kafka topic<br/>tickets.created"]]
+    API -- "JPA / Hibernate<br/>tickets + outbox_events" --> DB[("MySQL 8.4 :3306")]
+    API -- "OutboxRelay sends<br/>TicketCreatedEvent" --> Kafka[["Kafka topic<br/>tickets.created"]]
     Kafka -- "@KafkaListener" --> API
     API -. "Server-Sent Events<br/>GET /api/tickets/stream" .-> Browser
 ```
@@ -40,14 +40,20 @@ flowchart LR
 
 **How live updates work**
 
-1. `NewTicketController` saves the ticket to MySQL, then `TicketEventPublisher` sends a `TicketCreatedEvent` (JSON, keyed by ticket id) to the Kafka topic `tickets.created`.
+1. `TicketService` saves the ticket **and** a `TicketCreatedEvent` row in the `outbox_events` table in one database transaction (the transactional outbox pattern). Every second, `OutboxRelay` sends unpublished rows to the Kafka topic `tickets.created` (JSON, keyed by ticket id), waits for Kafka to acknowledge each one, and marks it published.
 2. `TicketEventListener` consumes the topic. Each backend instance uses its own consumer group, so every instance receives every event and can push it to the browsers connected to it.
 3. `TicketStreamService` writes the event to every open `SseEmitter`, the long-lived HTTP responses behind `GET /api/tickets/stream`. A comment line every 25 seconds keeps idle connections open, and disconnected browsers are dropped.
 4. The Tickets page (`ticketStream.js`) reads the stream with `fetch` rather than the browser's `EventSource`, because `EventSource` can't send the `Authorization` header and a token in the URL would leak into logs. It shows a Live / Reconnecting status and reconnects with backoff if the connection drops.
 
 Why Kafka in between, instead of pushing to browsers straight from the controller? It decouples saving a ticket from notifying anyone, it works with several backend instances, and other consumers (notifications, an audit log, analytics) can subscribe to the same topic later without changing the ticket code.
 
-Kafka failures never block ticket creation: the ticket is saved first and a failed publish is only logged. The trade-off is that an event can be lost if Kafka is down; the ticket is still in the database and appears on the next page load. The **transactional outbox** pattern (write the event to a table in the same transaction, then relay it to Kafka) would close that gap; see the roadmap.
+**Why an outbox?** Saving to MySQL and sending to Kafka are two separate systems, so they can't share a transaction. Sending straight from the request would mean a Kafka outage either fails ticket creation or silently loses the event, and a send could even go out for a ticket whose save later rolled back. With the outbox:
+
+- **Nothing is lost.** The ticket and its event commit or roll back together. While Kafka is down, ticket creation still succeeds and events wait in the table; the relay retries every second and sends them once Kafka is back.
+- **Order is kept.** The relay sends oldest first and stops a batch at the first failure, so later events never overtake earlier ones.
+- **Safe with several instances.** The relay claims rows with `SELECT ... FOR UPDATE SKIP LOCKED`, so two backend instances never send the same rows at the same time.
+- **At-least-once delivery.** If the app crashes after Kafka acknowledged a send but before the row is marked published, that event is sent again, so consumers must tolerate duplicates. The frontend ignores a ticket id it already shows.
+- **Housekeeping.** Published rows are deleted after 7 days (`app.outbox.retention`). The `attempts` and `last_error` columns show what's stuck and why.
 
 ## Getting started
 
@@ -146,10 +152,11 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/get-tickets
 │       ├── config/              Security (filter chain, CORS) and web config
 │       ├── controller/          REST endpoints: auth, tickets, live stream
 │       ├── dto/                 Request objects
-│       ├── event/               Kafka event, publisher and listener
+│       ├── event/               Kafka event and listener
 │       ├── model/               JPA entities: User, Ticket
 │       ├── repository/          Spring Data JPA repositories
-│       ├── service/             JWT creation/validation, user lookup
+│       ├── outbox/              Outbox table and the relay that sends it to Kafka
+│       ├── service/             Ticket creation, JWT creation/validation, user lookup
 │       └── sse/                 Connected SSE clients and broadcasting
 ├── my-frontend/                 React app
 │   └── src/
@@ -199,5 +206,5 @@ Known limitations and planned improvements:
 - [ ] Merge the duplicate `Ticket`/`NewTicket` and `User`/`Admin` entities, which map the same tables.
 - [ ] Database migrations with Flyway instead of Hibernate `ddl-auto=update`.
 - [x] Real-time ticket updates: Kafka events pushed to the browser over Server-Sent Events.
-- [ ] Transactional outbox, so no ticket event is lost when Kafka is unavailable.
+- [x] Transactional outbox, so no ticket event is lost when Kafka is unavailable.
 - [ ] TypeScript on the frontend.

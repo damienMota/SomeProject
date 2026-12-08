@@ -1,6 +1,7 @@
 package com.example.backend.event;
 
 import com.example.backend.IntegrationTest;
+import com.example.backend.outbox.OutboxEventRepository;
 import com.example.backend.service.JwtTokenProvider;
 import com.example.backend.sse.TicketStreamService;
 import org.junit.jupiter.api.BeforeEach;
@@ -14,6 +15,9 @@ import org.springframework.kafka.listener.MessageListenerContainer;
 import org.springframework.kafka.test.utils.ContainerTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.time.Duration;
+
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
@@ -22,7 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * The whole event path with a real (in-process) Kafka broker:
- *   POST /api/newticket/create -> TicketEventPublisher -> Kafka topic
+ *   POST /api/newticket/create -> ticket + outbox row (one transaction) -> OutboxRelay -> Kafka topic
  *   -> TicketEventListener -> TicketStreamService.broadcast (which pushes to SSE clients)
  */
 @IntegrationTest
@@ -37,6 +41,9 @@ class TicketEventFlowTest {
 
     @Autowired
     private KafkaListenerEndpointRegistry listenerRegistry;
+
+    @Autowired
+    private OutboxEventRepository outboxRepository;
 
     @SpyBean
     private TicketStreamService ticketStreamService;
@@ -66,5 +73,9 @@ class TicketEventFlowTest {
                         && "Building 3".equals(event.description())
                         && "2030-03-03".equals(event.date())
                         && "user@example.com".equals(event.createdBy())));
+
+        // And the relay has marked the outbox row as sent
+        await().atMost(Duration.ofSeconds(10)).until(() -> outboxRepository.findAll().stream()
+                .anyMatch(e -> e.getPayload().contains("\"name\":\"VPN down\"") && e.getPublishedAt() != null));
     }
 }

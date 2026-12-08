@@ -1,8 +1,8 @@
 package com.example.backend.controller;
 
-import com.example.backend.event.TicketEventPublisher;
 import com.example.backend.model.NewTicket;
 import com.example.backend.repository.NewTicketRepository;
+import com.example.backend.service.TicketService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -17,19 +17,17 @@ import java.util.List;
 public class NewTicketController {
 
     private final NewTicketRepository newTicketRepository;
-    private final TicketEventPublisher ticketEventPublisher;
+    private final TicketService ticketService;
 
-    public NewTicketController(NewTicketRepository newTicketRepository, TicketEventPublisher ticketEventPublisher) {
+    public NewTicketController(NewTicketRepository newTicketRepository, TicketService ticketService) {
         this.newTicketRepository = newTicketRepository;
-        this.ticketEventPublisher = ticketEventPublisher;
+        this.ticketService = ticketService;
     }
 
-    /** Saves the ticket, then announces it on Kafka so live views can update. */
+    /** Saves the ticket and queues its TicketCreated event (sent to Kafka by OutboxRelay). */
     @PostMapping("/create")
     public NewTicket createTicket(@RequestBody NewTicket ticket, Principal principal) {
-        NewTicket saved = newTicketRepository.save(ticket);
-        ticketEventPublisher.publishCreated(saved, principal.getName());
-        return saved;
+        return ticketService.create(ticket, principal.getName());
     }
 
     @GetMapping
